@@ -1,0 +1,26 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- 魔法棒杆 -->
+    <path
+        android:pathData="M5.2,17.3 L14.7,10.1"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="3.8"
+        android:strokeLineCap="round" />
+    <!-- 杆尖圆点 -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M16.1,7.9 a2.3,2.3 0 1,0 4.6,0 a2.3,2.3 0 1,0 -4.6,0 z" />
+    <!-- 三颗小星点 -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M6.7,4.6 a1.7,1.7 0 1,0 3.4,0 a1.7,1.7 0 1,0 -3.4,0 z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M2.2,10.4 a1.7,1.7 0 1,0 3.4,0 a1.7,1.7 0 1,0 -3.4,0 z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M17.7,15.6 a1.7,1.7 0 1,0 3.4,0 a1.7,1.7 0 1,0 -3.4,0 z" />
+</vector>

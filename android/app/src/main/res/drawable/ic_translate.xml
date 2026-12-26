@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 翻译按钮图标：通用的「文/A」翻译符号（左侧“文”字块 + 右侧 A 字母块） -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="20dp"
+    android:height="20dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#2B3A4A"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M4.5,5.5h8M8.5,3.5v2M10.5,5.5c0.3,3.4 -2.2,6.4 -5.5,8M6.3,8c1.2,2.4 3,4.3 5.2,5.3" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#2B3A4A"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M13.5,20.5l3.5,-8 3.5,8M14.8,17.8h4.4" />
+</vector>

@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="black">#FF000000</color>
+    <color name="white">#FFFFFFFF</color>
+    <color name="page_background">#FFF5F7FB</color>
+    <color name="brand_primary">#FF5F9BDD</color>
+    <color name="brand_primary_container">#FFDEEBFA</color>
+    <color name="brand_on_primary_container">#FF2F6591</color>
+
+    <!-- 旧版聆简设计色板 -->
+    <color name="primary">#5F9BDD</color>
+    <color name="primary_dark">#2F6591</color>
+    <color name="primary_soft">#DEEBFA</color>
+    <color name="mint">#E1EEFC</color>
+    <color name="soft_green">#E7F1FC</color>
+    <color name="lake_blue">#AFD5FF</color>
+    <color name="background">#F5F9FD</color>
+    <color name="card">#FFFFFF</color>
+    <color name="text_primary">#1E2430</color>
+    <color name="text_secondary">#5A7289</color>
+    <color name="text_hint">#93A9BF</color>
+    <color name="divider">#E1ECF6</color>
+    <color name="input_bg">#EEF5FB</color>
+    <color name="surface_muted">#F2F5FA</color>
+    <color name="chip_stroke">#C6DAF3</color>
+    <color name="card_stroke_active">#8FBCEB</color>
+    <color name="profile_card_bg">#5F9BDD</color>
+    <color name="switch_track_off">#CBD9E8</color>
+    <color name="flashcard_start">#E8F1FC</color>
+    <color name="flashcard_end">#BFDCF8</color>
+    <color name="status_recording_bg">#FFF4DC</color>
+    <color name="status_recording_text">#8A6416</color>
+    <color name="status_processing_bg">#E4EFFC</color>
+    <color name="status_processing_text">#3A6FA5</color>
+    <color name="status_done_bg">#E1EEFC</color>
+    <color name="status_done_text">#2F6591</color>
+    <color name="status_failed_bg">#FDECEC</color>
+    <color name="status_failed_text">#B3261E</color>
+    <color name="state_configured">#2E7D32</color>
+    <color name="state_unconfigured">#D32F2F</color>
+    <color name="on_primary_sub">#E6FFFFFF</color>
+    <color name="bg_gradient_start">#ECF4FF</color>
+    <color name="bg_gradient_center">#FCFEFF</color>
+    <color name="bg_gradient_end">#E7F1FA</color>
+    <color name="md_h3">#33546F</color>
+    <color name="md_heading_rule">#D9E6F4</color>
+    <color name="md_table_header_bg">#EAF3FC</color>
+    <color name="md_table_border">#D2DEEB</color>
+    <color name="md_table_row_alt">#F9FCFF</color>
+
+    <!-- 录音页沿用颜色 -->
+    <color name="record_primary">#FF5F9BDD</color>
+    <color name="record_primary_dark">#FF2F6591</color>
+    <color name="record_primary_soft">#FFDEEBFA</color>
+    <color name="record_text_primary">#FF1E2430</color>
+    <color name="record_text_secondary">#FF5A7289</color>
+    <color name="record_text_hint">#FF93A9BF</color>
+    <color name="record_bg_gradient_start">#FFECF4FF</color>
+    <color name="record_bg_gradient_center">#FFFCFEFF</color>
+    <color name="record_bg_gradient_end">#FFE7F1FA</color>
+    <color name="record_sheet_bg">#FFFFFFFF</color>
+    <color name="record_pill_bg">#FFEEF5FB</color>
+    <color name="record_round_stroke">#FFE6EDF6</color>
+    <color name="record_dash_gray">#FFD8E4F1</color>
+
+    <!-- 切换总结角度页 -->
+    <color name="angle_body_text">#5F6B78</color>
+    <color name="angle_stage_text">#41607C</color>
+    <color name="angle_badge_text">#3A5F7E</color>
+
+</resources>

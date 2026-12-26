@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 下拉框背景：圆角输入框 + 右侧小箭头（Spinner 默认箭头在自定义 background 下会消失） -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <corners android:radius="14dp" />
+            <solid android:color="@color/input_bg" />
+        </shape>
+    </item>
+    <item
+        android:width="18dp"
+        android:height="18dp"
+        android:drawable="@drawable/ic_spinner_arrow"
+        android:gravity="end|center_vertical"
+        android:right="14dp" />
+</layer-list>

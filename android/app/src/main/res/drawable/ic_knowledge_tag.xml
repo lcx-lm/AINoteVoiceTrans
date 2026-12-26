@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 知识卡小标签：叠放的两张小卡片 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="16dp"
+    android:height="16dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#5F9BDD"
+        android:pathData="M4,6h10a1.5,1.5 0 0 1 1.5,1.5v9A1.5,1.5 0 0 1 14,18H4a1.5,1.5 0 0 1 -1.5,-1.5v-9A1.5,1.5 0 0 1 4,6z" />
+    <path
+        android:fillColor="#9CC6F2"
+        android:pathData="M8,3.5h10a1.5,1.5 0 0 1 1.5,1.5v9A1.5,1.5 0 0 1 18,15.5h-1V6.5H8z" />
+</vector>
