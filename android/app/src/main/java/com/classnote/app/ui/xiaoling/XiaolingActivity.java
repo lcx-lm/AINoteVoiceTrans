@@ -10,13 +10,18 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.graphics.Color;
+import android.Manifest;
+import android.content.pm.PackageManager;
+import android.media.MediaRecorder;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Log;
 import android.graphics.RenderEffect;
 import android.graphics.Shader;
 import android.graphics.drawable.ColorDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
-import android.speech.RecognizerIntent;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.LayoutInflater;
@@ -59,6 +64,7 @@ import com.google.android.material.bottomsheet.BottomSheetDialog;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.File;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
@@ -77,6 +83,8 @@ public class XiaolingActivity extends AppCompatActivity {
     private static final String PREFS = "xiaoling_prefs";
     private static final String LEGACY_PREFS = "xiaozhi_prefs";
     private static final String KEY_SESSIONS = "sessions";
+    /** 当前正在看的对话 id：退出页面再进来时恢复上次所在的那条对话。 */
+    private static final String KEY_CURRENT_ID = "current_id";
     private static final int MAX_REFERENCE_CHARS = 12000;
 
     private static final String TYPE_ALL = "all";
@@ -114,7 +122,31 @@ public class XiaolingActivity extends AppCompatActivity {
     private final List<Session> sessions = new ArrayList<>();
     private Session current;
     private final List<Lecture> selectedRefs = new ArrayList<>();
-    private ActivityResultLauncher<Intent> speechLauncher;
+
+    /** 语音输入（旧版行为）：按住说话 → MediaRecorder 录音 → 上传云端 ASR → 回填输入框。 */
+    private static final long MAX_VOICE_DURATION_MS = 60_000L;
+    private static final long MIN_VOICE_DURATION_MS = 800L;
+    private static final String TAG = "XiaolingChat";
+    private MediaRecorder voiceRecorder;
+    private File voiceFile;
+    private long voiceStartMs;
+    private boolean voiceRecording = false;
+    private boolean voiceRecognizing = false;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final ActivityResultLauncher<String> permissionLauncher =
+            registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {
+                if (!granted) {
+                    Toast.makeText(XiaolingActivity.this, R.string.ai_voice_permission_denied,
+                            Toast.LENGTH_SHORT).show();
+                }
+            });
+    private final Runnable voiceTimeoutRunnable = () -> {
+        if (voiceRecording) {
+            Toast.makeText(XiaolingActivity.this, R.string.ai_voice_max_duration,
+                    Toast.LENGTH_SHORT).show();
+            stopVoiceRecording(true);
+        }
+    };
 
     private View rootAi;
     private View viewDrawerDim;
@@ -141,6 +173,8 @@ public class XiaolingActivity extends AppCompatActivity {
     private final Map<Long, String> lectureTypeCache = new HashMap<>();
     private View messageMenuOverlay;
     private final List<View> blurredMessageViews = new ArrayList<>();
+    /** 打开消息/会话菜单时隐藏了抽屉遮罩，关闭菜单时要恢复。 */
+    private boolean restoreDrawerDimOnDismiss;
     private ImageButton btnInputExpand;
     private Dialog fullscreenEditDialog;
 
@@ -154,6 +188,28 @@ public class XiaolingActivity extends AppCompatActivity {
     }
 
     @Override
+    protected void onPause() {
+        super.onPause();
+        if (voiceRecording) {
+            stopVoiceRecording(false);
+        }
+        //步骤1：离开页面时保存会话（含当前会话 id），再回来能恢复到刚才那条
+        saveSessions();
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        stopVoiceRecording(false);
+        mainHandler.removeCallbacks(voiceTimeoutRunnable);
+        dismissMessageMenu();
+        if (fullscreenEditDialog != null && fullscreenEditDialog.isShowing()) {
+            fullscreenEditDialog.dismiss();
+        }
+        fullscreenEditDialog = null;
+    }
+
+    @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_xiaoling);
@@ -161,28 +217,24 @@ public class XiaolingActivity extends AppCompatActivity {
         repository = LectureRepository.get(this);
         prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         migrateLegacyPrefs();
-        speechLauncher = registerForActivityResult(
-                new ActivityResultContracts.StartActivityForResult(), result -> {
-                    if (result.getResultCode() == RESULT_OK && result.getData() != null) {
-                        ArrayList<String> results = result.getData()
-                                .getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
-                        if (results != null && !results.isEmpty()) {
-                            String text = results.get(0);
-                            etChatInput.setText(text);
-                            sendMessage();
-                        } else {
-                            Toast.makeText(this, R.string.ai_voice_empty, Toast.LENGTH_SHORT).show();
-                        }
-                    }
-                });
-
         bindViews();
         loadSessions();
         if (sessions.isEmpty()) {
             current = newSession();
             sessions.add(current);
         } else {
-            current = sessions.get(0);
+            //步骤1：优先恢复上次所在的那条对话（current_id），没有记录时取第一条
+            String lastId = prefs.getString(KEY_CURRENT_ID, null);
+            Session found = null;
+            if (lastId != null) {
+                for (Session item : sessions) {
+                    if (lastId.equals(item.id)) {
+                        found = item;
+                        break;
+                    }
+                }
+            }
+            current = found != null ? found : sessions.get(0);
         }
         bindListeners();
         updateInputModeViews();
@@ -242,10 +294,20 @@ public class XiaolingActivity extends AppCompatActivity {
         btnInputPlus.setOnClickListener(v -> showPlusMenu());
         btnInputToggle.setOnClickListener(v -> toggleInputMode());
         btnHoldVoice.setOnTouchListener((v, event) -> {
-            if (event.getAction() == MotionEvent.ACTION_UP) {
-                startVoiceInput();
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    startVoiceRecording();
+                    return true;
+                case MotionEvent.ACTION_UP:
+                    v.performClick();
+                    stopVoiceRecording(true);
+                    return true;
+                case MotionEvent.ACTION_CANCEL:
+                    stopVoiceRecording(false);
+                    return true;
+                default:
+                    return false;
             }
-            return true;
         });
         etHistorySearch.addTextChangedListener(new android.text.TextWatcher() {
             @Override
@@ -283,7 +345,9 @@ public class XiaolingActivity extends AppCompatActivity {
     private void updateSendVisibility() {
         boolean voiceMode = cardInputMode.getVisibility() != View.VISIBLE;
         boolean hasText = !TextUtils.isEmpty(etChatInput.getText().toString().trim());
-        boolean showSend = !voiceMode && hasText;
+        //步骤1：选了参考笔记（有附件）时，即使没输入文字也把「+」换成发送键
+        boolean hasAttachment = !selectedRefs.isEmpty();
+        boolean showSend = !voiceMode && (hasText || hasAttachment);
         btnAiSend.setVisibility(showSend ? View.VISIBLE : View.GONE);
         btnInputPlus.setVisibility(showSend ? View.INVISIBLE : View.VISIBLE);
     }
@@ -328,23 +392,155 @@ public class XiaolingActivity extends AppCompatActivity {
         updateExpandButtonVisibility();
     }
 
-    private void startVoiceInput() {
+    //================ 语音输入：按住说话 → 云端 ASR → 填入输入框 ================
+
+    private void startVoiceRecording() {
+        if (voiceRecording || voiceRecognizing) {
+            return;
+        }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            permissionLauncher.launch(Manifest.permission.RECORD_AUDIO);
+            return;
+        }
         try {
-            Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "zh-CN");
-            intent.putExtra(RecognizerIntent.EXTRA_PROMPT, getString(R.string.ai_hold_voice));
-            speechLauncher.launch(intent);
-        } catch (RuntimeException e) {
-            Toast.makeText(this, R.string.ai_voice_start_failed, Toast.LENGTH_LONG).show();
+            File dir = new File(getCacheDir(), "voice");
+            if (!dir.exists() && !dir.mkdirs()) {
+                throw new IllegalStateException("无法创建语音缓存目录");
+            }
+            voiceFile = new File(dir, "xiaoling_" + System.currentTimeMillis() + ".m4a");
+            //步骤1：MediaRecorder(Context) 构造是 API 31 才有的，低版本用无参构造
+            MediaRecorder recorder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                    ? new MediaRecorder(this) : new MediaRecorder();
+            recorder.setAudioSource(MediaRecorder.AudioSource.MIC);
+            recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
+            recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
+            recorder.setAudioSamplingRate(44100);
+            recorder.setAudioEncodingBitRate(128000);
+            recorder.setAudioChannels(1);
+            recorder.setOutputFile(voiceFile.getAbsolutePath());
+            recorder.prepare();
+            recorder.start();
+            voiceRecorder = recorder;
+            voiceRecording = true;
+            voiceStartMs = System.currentTimeMillis();
+            btnHoldVoice.setText(R.string.ai_voice_recording);
+            mainHandler.postDelayed(voiceTimeoutRunnable, MAX_VOICE_DURATION_MS);
+        } catch (Exception e) {
+            releaseRecorder();
+            deleteVoiceFile();
+            Log.w(TAG, "录音启动失败：" + e.getMessage());
+            Toast.makeText(this, R.string.ai_voice_start_failed, Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void stopVoiceRecording(boolean recognize) {
+        if (!voiceRecording) {
+            return;
+        }
+        mainHandler.removeCallbacks(voiceTimeoutRunnable);
+        long duration = System.currentTimeMillis() - voiceStartMs;
+        voiceRecording = false;
+        releaseRecorder();
+        btnHoldVoice.setText(R.string.ai_hold_voice);
+        File file = voiceFile;
+        if (!recognize || duration < MIN_VOICE_DURATION_MS
+                || file == null || !file.isFile() || file.length() <= 0L) {
+            deleteVoiceFile();
+            if (recognize && duration < MIN_VOICE_DURATION_MS) {
+                Toast.makeText(this, R.string.ai_voice_too_short, Toast.LENGTH_SHORT).show();
+            }
+            return;
+        }
+        voiceRecognizing = true;
+        btnHoldVoice.setText(R.string.ai_voice_recognizing);
+        recognizeVoiceViaCloud(file);
+    }
+
+    /** 上传短音频到 /api/v1/live/transcribe，主线程回填输入框。 */
+    private void recognizeVoiceViaCloud(final File file) {
+        ApiClient.getInstance(this).liveTranscribe(file, false,
+                new ApiCallback<com.classnote.app.model.LiveTranscriptData>() {
+                    @Override
+                    public void onSuccess(com.classnote.app.model.LiveTranscriptData data) {
+                        if (isFinishing() || isDestroyed()) {
+                            return;
+                        }
+                        finishVoiceRecognition();
+                        applyRecognizedVoiceText(data == null ? "" : data.getText());
+                    }
+
+                    @Override
+                    public void onError(ApiException error) {
+                        if (isFinishing() || isDestroyed()) {
+                            return;
+                        }
+                        finishVoiceRecognition();
+                        String reason = error == null || error.getMessage() == null
+                                ? "" : error.getMessage();
+                        Log.w(TAG, "语音识别失败：" + reason);
+                        Toast.makeText(XiaolingActivity.this,
+                                getString(R.string.ai_voice_failed) + reason,
+                                Toast.LENGTH_LONG).show();
+                    }
+                });
+    }
+
+    /** 把识别出的文字填回键盘输入框，并切到键盘模式展示。 */
+    private void applyRecognizedVoiceText(String text) {
+        if (text == null || text.trim().isEmpty()) {
+            Toast.makeText(this, R.string.ai_voice_empty, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        //步骤1：识别结果要放回键盘输入卡片，先切回键盘模式再填字，否则用户看不到文字
+        if (cardInputMode.getVisibility() != View.VISIBLE) {
+            toggleInputMode();
+        }
+        etChatInput.setText(text);
+        etChatInput.setSelection(text.length());
+        etChatInput.requestFocus();
+        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (imm != null) {
+            imm.showSoftInput(etChatInput, InputMethodManager.SHOW_IMPLICIT);
+        }
+    }
+
+    private void finishVoiceRecognition() {
+        voiceRecognizing = false;
+        btnHoldVoice.setText(R.string.ai_hold_voice);
+        deleteVoiceFile();
+    }
+
+    private void releaseRecorder() {
+        if (voiceRecorder == null) {
+            return;
+        }
+        try {
+            voiceRecorder.stop();
+        } catch (Exception ignored) {
+        }
+        try {
+            voiceRecorder.reset();
+            voiceRecorder.release();
+        } catch (Exception ignored) {
+        }
+        voiceRecorder = null;
+    }
+
+    private void deleteVoiceFile() {
+        if (voiceFile != null) {
+            voiceFile.delete();
+            voiceFile = null;
         }
     }
 
     private void sendMessage() {
         String question = etChatInput.getText().toString().trim();
+        //步骤1：只选了参考笔记没输入文字时，用默认问题发出（否则发送键点了没反应）
         if (question.isEmpty()) {
-            return;
+            if (selectedRefs.isEmpty()) {
+                return;
+            }
+            question = getString(R.string.ai_default_question);
         }
         etChatInput.setText("");
         if (welcomeBlock.getVisibility() == View.VISIBLE) {
@@ -924,10 +1120,48 @@ public class XiaolingActivity extends AppCompatActivity {
             card.addView(sources);
         }
 
+        //步骤3：可用回答底部放「复制 / 分享」两个圆角图标按钮
+        if (usableAnswer) {
+            final String actionText = stripReferenceTail(msg.text);
+            LinearLayout actions = new LinearLayout(this);
+            actions.setOrientation(LinearLayout.HORIZONTAL);
+            actions.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams actionsParams = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            actionsParams.topMargin = dp(10);
+            card.addView(actions, actionsParams);
+
+            ImageButton copyBtn = buildAnswerActionButton(R.drawable.ic_copy,
+                    getString(R.string.ai_copy), () -> copyMessageText(actionText));
+            actions.addView(copyBtn);
+            ImageButton shareBtn = buildAnswerActionButton(R.drawable.ic_share,
+                    getString(R.string.ai_share), () -> shareMessageText(actionText));
+            LinearLayout.LayoutParams shareParams = new LinearLayout.LayoutParams(dp(36), dp(36));
+            shareParams.leftMargin = dp(10);
+            actions.addView(shareBtn, shareParams);
+        }
+
         card.setOnLongClickListener(v -> {
             showMessageMenu(card, msg);
             return true;
         });
+    }
+
+    /** 回答底部的操作图标按钮：浅蓝圆角方块底 + 蓝色图标（复制/分享）。 */
+    private ImageButton buildAnswerActionButton(int iconRes, String desc, final Runnable onClick) {
+        ImageButton button = new ImageButton(this);
+        button.setImageResource(iconRes);
+        button.setColorFilter(getColor(R.color.primary_dark));
+        button.setContentDescription(desc);
+        button.setBackgroundResource(R.drawable.bg_answer_action);
+        button.setPadding(dp(8), dp(8), dp(8), dp(8));
+        button.setLayoutParams(new LinearLayout.LayoutParams(dp(36), dp(36)));
+        button.setOnClickListener(v -> {
+            if (onClick != null) {
+                onClick.run();
+            }
+        });
+        return button;
     }
 
     /** 长按消息：背景（其他消息、顶栏、输入区）模糊，仅保留当前消息清晰并弹出操作菜单。 */
@@ -1006,21 +1240,25 @@ public class XiaolingActivity extends AppCompatActivity {
         int[] rootLoc = new int[2];
         target.getLocationInWindow(targetLoc);
         root.getLocationInWindow(rootLoc);
+        int targetLeft = targetLoc[0] - rootLoc[0];
         int targetTop = targetLoc[1] - rootLoc[1];
-        int targetBottom = targetTop + target.getHeight();
-        int top = targetBottom + dp(8);
+
+        //步骤1：菜单固定在该对话气泡的左下角（横向与气泡左缘对齐，纵向贴着气泡底部）
+        int left = targetLeft + dp(4);
+        int top = targetTop + target.getHeight() - dp(6);
+        //步骤2：气泡下方空间不足时向上翻（贴气泡底部往上弹），不让菜单跑出屏幕
         if (top + menuHeight > rootHeight - dp(24)) {
-            top = targetTop - menuHeight - dp(8);
+            top = targetTop + target.getHeight() - menuHeight + dp(6);
         }
         if (top < dp(24)) {
-            top = Math.max(dp(24), (rootHeight - menuHeight) / 2);
+            top = dp(24);
+        }
+        if (left + menuWidth > rootWidth - dp(16)) {
+            left = Math.max(dp(16), rootWidth - menuWidth - dp(16));
         }
         FrameLayout.LayoutParams menuParams = new FrameLayout.LayoutParams(
                 menuWidth, FrameLayout.LayoutParams.WRAP_CONTENT);
-        int screenW = getResources().getDisplayMetrics().widthPixels;
-        int panelLeftOnScreen = Math.max(0, screenW - (drawerPanel.getWidth() > 0
-                ? drawerPanel.getWidth() : (int) (getResources().getDisplayMetrics().density * 290)));
-        menuParams.leftMargin = panelLeftOnScreen + dp(16);
+        menuParams.leftMargin = left;
         menuParams.topMargin = top;
         overlay.addView(menu, menuParams);
 
@@ -1059,6 +1297,13 @@ public class XiaolingActivity extends AppCompatActivity {
             }
         }
         blurredMessageViews.clear();
+        if (restoreDrawerDimOnDismiss) {
+            restoreDrawerDimOnDismiss = false;
+            if (viewDrawerDim != null && drawerPanel != null
+                    && drawerPanel.getVisibility() == View.VISIBLE) {
+                viewDrawerDim.setVisibility(View.VISIBLE);
+            }
+        }
     }
 
     private View buildMessageMenuItem(int iconRes, String label, int color,
@@ -1270,6 +1515,7 @@ public class XiaolingActivity extends AppCompatActivity {
                 panelAttachments.setVisibility(View.GONE);
             }
             scrollAttachments.setVisibility(View.GONE);
+            updateSendVisibility();
             return;
         }
         if (panelAttachments != null) {
@@ -1302,6 +1548,7 @@ public class XiaolingActivity extends AppCompatActivity {
         addTile.setBackgroundResource(R.drawable.bg_attach_card);
         addTile.setOnClickListener(v -> showPlusMenu());
         llAttachments.addView(addTile, new LinearLayout.LayoutParams(dp(60), dp(60)));
+        updateSendVisibility();
     }
 
     private void removeAttachment(Lecture lecture) {
@@ -2021,44 +2268,211 @@ public class XiaolingActivity extends AppCompatActivity {
 
     private TextView buildHistoryItem(Session session, String title) {
         TextView item = new TextView(this);
-        SimpleDateFormat format = new SimpleDateFormat("MM-dd HH:mm", Locale.CHINA);
-        item.setText(title + "\n" + format.format(new Date(session.updatedAt)));
+        item.setText(title);
         item.setTextSize(14);
+        item.setSingleLine(true);
+        item.setEllipsize(TextUtils.TruncateAt.END);
         item.setTextColor(getColor(session == current ? R.color.primary_dark : R.color.text_primary));
-        item.setBackgroundResource(session == current
-                ? R.drawable.bg_tab_pill : R.drawable.bg_menu_card);
-        item.setPadding(dp(12), dp(10), dp(12), dp(10));
+        //步骤1：历史记录项不再套圆角边框/底色，纯文字即可（选中态靠文字颜色区分）
+        item.setPadding(dp(4), dp(10), dp(4), dp(10));
         item.setLineSpacing(dp(2), 1f);
         item.setOnClickListener(v -> {
             current = session;
+            //步骤1：切换后记下当前会话 id，下次进来能恢复这条
+            saveSessions();
             closeDrawer();
             renderCurrentSession();
             restoreAttachmentsForCurrent();
         });
         item.setOnLongClickListener(v -> {
-            showSessionActions(session, title);
+            showSessionMenu(session, item);
             return true;
         });
         return item;
     }
 
-    private void showSessionActions(Session session, String title) {
-        String[] items = {session.pinned ? getString(R.string.ai_unpin) : getString(R.string.ai_pin),
-                getString(R.string.ai_rename), getString(R.string.ai_delete)};
-        new AlertDialog.Builder(this)
-                .setTitle(title)
-                .setItems(items, (dialog, which) -> {
-                    if (which == 0) {
-                        session.pinned = !session.pinned;
-                        saveSessions();
-                        renderHistoryList(etHistorySearch.getText().toString());
-                    } else if (which == 1) {
-                        showRenameSessionDialog(session);
-                    } else {
-                        confirmDeleteSession(session);
-                    }
-                })
-                .show();
+    /** 长按历史对话：背景（其他对话、主界面）模糊，当前对话清晰，弹出 置顶/重命名/删除 的圆角浮层菜单。 */
+    private void showSessionMenu(final Session session, final View target) {
+        dismissMessageMenu();
+        final FrameLayout root = rootAi instanceof FrameLayout ? (FrameLayout) rootAi : null;
+        if (root == null || target == null || drawerPanel == null) {
+            return;
+        }
+        //步骤1：模糊主界面与抽屉里除当前对话外的内容
+        if (root.getChildCount() > 0) {
+            applyMenuBlur(root.getChildAt(0));
+        }
+        if (viewDrawerDim != null) {
+            viewDrawerDim.setVisibility(View.INVISIBLE);
+            restoreDrawerDimOnDismiss = true;
+        }
+        if (drawerPanel instanceof ViewGroup) {
+            blurAllExcept((ViewGroup) drawerPanel, target);
+        }
+
+        //步骤2：白色圆角菜单——文字在左、图标在右
+        final LinearLayout menu = new LinearLayout(this);
+        menu.setOrientation(LinearLayout.VERTICAL);
+        menu.setBackgroundResource(R.drawable.bg_msg_menu);
+        menu.setElevation(dp(10));
+        menu.setPadding(0, dp(6), 0, dp(6));
+        menu.setClickable(true);
+        menu.setOnClickListener(v -> {
+        });
+        int primary = getColor(R.color.text_primary);
+        menu.addView(buildSessionMenuItem(R.drawable.ic_pin,
+                getString(session.pinned ? R.string.ai_unpin : R.string.ai_pin), primary, false,
+                () -> togglePin(session)));
+        addMenuDivider(menu);
+        menu.addView(buildSessionMenuItem(R.drawable.ic_edit,
+                getString(R.string.ai_rename), primary, true,
+                () -> renameSession(session)));
+        addMenuDivider(menu);
+        int danger = Color.parseColor("#E05B5B");
+        menu.addView(buildSessionMenuItem(R.drawable.ic_delete,
+                getString(R.string.ai_delete), danger, true,
+                () -> confirmDeleteSession(session)));
+
+        //步骤3：遮罩与菜单加到根布局最上层，锚定在长按项下方（放不下就翻到上方）
+        final FrameLayout overlay = new FrameLayout(this);
+        overlay.setClickable(true);
+        overlay.setOnClickListener(v -> dismissMessageMenu());
+        overlay.setElevation(dp(24));
+
+        int panelWidth = drawerPanel.getWidth() > 0 ? drawerPanel.getWidth()
+                : (int) (getResources().getDisplayMetrics().density * 290);
+        int menuWidth = Math.max(dp(180), panelWidth - dp(32));
+        menu.measure(View.MeasureSpec.makeMeasureSpec(menuWidth, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        int menuHeight = menu.getMeasuredHeight();
+
+        int[] targetLoc = new int[2];
+        int[] rootLoc = new int[2];
+        target.getLocationInWindow(targetLoc);
+        root.getLocationInWindow(rootLoc);
+        int targetTopInRoot = targetLoc[1] - rootLoc[1];
+        int targetBottomInRoot = targetTopInRoot + target.getHeight();
+        int rootHeight = root.getHeight() > 0 ? root.getHeight()
+                : getResources().getDisplayMetrics().heightPixels;
+        int top = targetBottomInRoot + dp(8);
+        if (top + menuHeight > rootHeight - dp(24)) {
+            top = targetTopInRoot - menuHeight - dp(8);
+        }
+        if (top < dp(24)) {
+            top = Math.max(dp(24), (rootHeight - menuHeight) / 2);
+        }
+        FrameLayout.LayoutParams menuParams = new FrameLayout.LayoutParams(
+                menuWidth, FrameLayout.LayoutParams.WRAP_CONTENT);
+        int screenW = getResources().getDisplayMetrics().widthPixels;
+        int panelLeftOnScreen = Math.max(0, screenW - panelWidth);
+        menuParams.leftMargin = panelLeftOnScreen + dp(16);
+        menuParams.topMargin = top;
+        overlay.addView(menu, menuParams);
+
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT);
+        root.addView(overlay, lp);
+        messageMenuOverlay = overlay;
+        overlay.setAlpha(1f);
+        menu.setAlpha(1f);
+        menu.setScaleX(1f);
+        menu.setScaleY(1f);
+    }
+
+    private void addMenuDivider(LinearLayout menu) {
+        View divider = new View(this);
+        divider.setBackgroundColor(getColor(R.color.divider));
+        LinearLayout.LayoutParams dividerParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(1));
+        dividerParams.leftMargin = dp(16);
+        dividerParams.rightMargin = dp(16);
+        dividerParams.topMargin = dp(4);
+        dividerParams.bottomMargin = dp(4);
+        menu.addView(divider, dividerParams);
+    }
+
+    /** 模糊容器内除目标项以外的所有内容，保证当前长按的会话保持清晰。 */
+    private void blurAllExcept(ViewGroup group, View target) {
+        for (int i = 0; i < group.getChildCount(); i++) {
+            View child = group.getChildAt(i);
+            if (child == target) {
+                continue;
+            }
+            if (child instanceof ViewGroup && isDescendantOf(target, child)) {
+                blurAllExcept((ViewGroup) child, target);
+            } else {
+                applyMenuBlur(child);
+            }
+        }
+    }
+
+    private boolean isDescendantOf(View target, View ancestor) {
+        android.view.ViewParent parent = target.getParent();
+        while (parent != null) {
+            if (parent == ancestor) {
+                return true;
+            }
+            parent = parent.getParent();
+        }
+        return false;
+    }
+
+    /** 会话菜单项：文字靠左、图标靠右（与旧版一致）。 */
+    private View buildSessionMenuItem(int iconRes, String label, int color,
+                                      boolean tintIcon, final Runnable onClick) {
+        return buildMenuItem(iconRes, label, color, tintIcon, onClick, true);
+    }
+
+    private View buildMenuItem(int iconRes, String label, int color,
+                               boolean tintIcon, final Runnable onClick, boolean iconRight) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setClickable(true);
+        row.setBackgroundResource(android.R.drawable.list_selector_background);
+        row.setPadding(dp(18), 0, dp(18), 0);
+        row.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(52)));
+
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(iconRes);
+        if (tintIcon) {
+            icon.setColorFilter(color);
+        }
+        TextView text = new TextView(this);
+        text.setText(label);
+        text.setTextColor(color);
+        text.setTextSize(15f);
+        if (iconRight) {
+            LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            row.addView(text, tp);
+            row.addView(icon, new LinearLayout.LayoutParams(dp(20), dp(20)));
+        } else {
+            row.addView(icon, new LinearLayout.LayoutParams(dp(20), dp(20)));
+            LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            tp.leftMargin = dp(14);
+            row.addView(text, tp);
+        }
+        row.setOnClickListener(v -> {
+            dismissMessageMenu();
+            if (onClick != null) {
+                onClick.run();
+            }
+        });
+        return row;
+    }
+
+    private void togglePin(Session session) {
+        session.pinned = !session.pinned;
+        saveSessions();
+        renderHistoryList(etHistorySearch == null || etHistorySearch.getText() == null
+                ? "" : etHistorySearch.getText().toString());
+    }
+
+    private void renameSession(Session session) {
+        showRenameSessionDialog(session);
     }
 
     private void showRenameSessionDialog(Session session) {
@@ -2238,7 +2652,13 @@ public class XiaolingActivity extends AppCompatActivity {
                 obj.put("messages", msgs);
                 array.put(obj);
             }
-            prefs.edit().putString(KEY_SESSIONS, array.toString()).apply();
+            SharedPreferences.Editor editor = prefs.edit().putString(KEY_SESSIONS, array.toString());
+            if (current != null && current.id != null) {
+                editor.putString(KEY_CURRENT_ID, current.id);
+            } else {
+                editor.remove(KEY_CURRENT_ID);
+            }
+            editor.apply();
         } catch (Exception ignored) {
         }
     }

@@ -6,8 +6,11 @@ import com.classnote.aiclassnoteasr.config.AiProperties;
 import com.classnote.aiclassnoteasr.dto.AiConfigRequest;
 import com.classnote.aiclassnoteasr.dto.AiConfigResponse;
 import com.classnote.aiclassnoteasr.dto.AiConfigTestResponse;
+import com.classnote.aiclassnoteasr.dto.AiProviderRequest;
 import com.classnote.aiclassnoteasr.entity.UserAiConfig;
+import com.classnote.aiclassnoteasr.entity.UserAiProvider;
 import com.classnote.aiclassnoteasr.mapper.UserAiConfigMapper;
+import com.classnote.aiclassnoteasr.mapper.UserAiProviderMapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.http.HttpHeaders;
@@ -49,15 +52,17 @@ public class UserAiConfigService {
     );
 
     private final UserAiConfigMapper mapper;
+    private final UserAiProviderMapper providerMapper;
     private final AiProperties aiProperties;
     private final ObjectMapper objectMapper;
     private final SecretKeySpec secretKey;
     private final SecureRandom secureRandom = new SecureRandom();
     private final RestClient testRestClient;
 
-    public UserAiConfigService(UserAiConfigMapper mapper, AiProperties aiProperties,
-                               ObjectMapper objectMapper) {
+    public UserAiConfigService(UserAiConfigMapper mapper, UserAiProviderMapper providerMapper,
+                               AiProperties aiProperties, ObjectMapper objectMapper) {
         this.mapper = mapper;
+        this.providerMapper = providerMapper;
         this.aiProperties = aiProperties;
         this.objectMapper = objectMapper;
 
@@ -82,6 +87,8 @@ public class UserAiConfigService {
     public AiConfigResponse getConfig(String userId) {
         AiProperties.Llm global = aiProperties.getLlm();
         UserAiConfig row = isBlank(userId) ? null : mapper.findByUserId(userId);
+        List<UserAiProvider> providers = isBlank(userId)
+                ? List.of() : providerMapper.listByUserId(userId);
         String mode = row != null && MODE_CUSTOM.equals(row.getMode()) ? MODE_CUSTOM : MODE_DEFAULT;
         boolean hasKey = row != null && !isBlank(row.getApiKeyCipher());
         String masked = MODE_CUSTOM.equals(mode) && hasKey
@@ -100,8 +107,122 @@ public class UserAiConfigService {
                 global.getModel(),
                 allowedModels(),
                 !isBlank(global.getApiKey())
-                        && !global.getApiKey().toUpperCase(Locale.ROOT).startsWith("CHANGE_ME")
+                        && !global.getApiKey().toUpperCase(Locale.ROOT).startsWith("CHANGE_ME"),
+                providers.stream().map(this::toView).toList(),
+                row == null ? null : row.getProviderId()
         );
+    }
+
+    private AiConfigResponse.ProviderView toView(UserAiProvider p) {
+        boolean hasKey = !isBlank(p.getApiKeyCipher());
+        String masked = hasKey
+                ? "****" + (p.getApiKeyLast4() == null ? "" : p.getApiKeyLast4()) : null;
+        return new AiConfigResponse.ProviderView(
+                p.getId(), p.getName(), p.getProvider(), p.getBaseUrl(), p.getModel(), hasKey, masked);
+    }
+
+    /** 新增一条自定义服务商（同一用户可保存多条）。 */
+    public AiConfigResponse createProvider(String userId, AiProviderRequest request) {
+        if (isBlank(userId)) {
+            throw new ApiException(ErrorCode.UNAUTHENTICATED, "未登录");
+        }
+        if (request == null) {
+            throw new ApiException(ErrorCode.VALIDATION_ERROR, "配置内容不能为空");
+        }
+        String name = trimToEmpty(request.name());
+        if (name.isEmpty()) {
+            throw new ApiException(ErrorCode.VALIDATION_ERROR, "请填写服务商名称");
+        }
+        if (name.length() > 64) {
+            throw new ApiException(ErrorCode.VALIDATION_ERROR, "服务商名称过长");
+        }
+        String provider = normalizeProvider(request.provider());
+        String baseUrl = normalizeBaseUrl(provider, request.baseUrl());
+        String model = trimToEmpty(request.model());
+        if (model.isEmpty()) {
+            throw new ApiException(ErrorCode.VALIDATION_ERROR, "请填写模型名称");
+        }
+        if (model.length() > 128) {
+            throw new ApiException(ErrorCode.VALIDATION_ERROR, "模型名称过长");
+        }
+        String apiKey = trimToEmpty(request.apiKey());
+        if (apiKey.isEmpty()) {
+            throw new ApiException(ErrorCode.VALIDATION_ERROR, "请填写 API Key");
+        }
+
+        UserAiProvider row = new UserAiProvider();
+        row.setId(java.util.UUID.randomUUID().toString());
+        row.setUserId(userId);
+        row.setName(name);
+        row.setProvider(provider);
+        row.setBaseUrl(baseUrl);
+        row.setModel(model);
+        row.setApiKeyCipher(encrypt(apiKey));
+        row.setApiKeyLast4(last4(apiKey));
+        row.setTemperatureMilli(validateTemperature(request.temperatureMilli()));
+        row.setMaxOutputTokens(validateMaxTokens(request.maxOutputTokens()));
+        long now = System.currentTimeMillis();
+        row.setCreatedAt(now);
+        row.setUpdatedAt(now);
+        providerMapper.insert(row);
+        return getConfig(userId);
+    }
+
+    /** 编辑一条自定义服务商；apiKey 留空则保留已存密钥。 */
+    public AiConfigResponse updateProvider(String userId, String providerId, AiProviderRequest request) {
+        if (isBlank(userId)) {
+            throw new ApiException(ErrorCode.UNAUTHENTICATED, "未登录");
+        }
+        if (request == null) {
+            throw new ApiException(ErrorCode.VALIDATION_ERROR, "配置内容不能为空");
+        }
+        UserAiProvider existing = providerMapper.findByIdAndUserId(providerId, userId);
+        if (existing == null) {
+            throw new ApiException(ErrorCode.NOT_FOUND, "服务商不存在");
+        }
+        String name = trimToEmpty(request.name());
+        if (name.isEmpty()) {
+            throw new ApiException(ErrorCode.VALIDATION_ERROR, "请填写服务商名称");
+        }
+        if (name.length() > 64) {
+            throw new ApiException(ErrorCode.VALIDATION_ERROR, "服务商名称过长");
+        }
+        String provider = normalizeProvider(request.provider());
+        String baseUrl = normalizeBaseUrl(provider, request.baseUrl());
+        String model = trimToEmpty(request.model());
+        if (model.isEmpty()) {
+            throw new ApiException(ErrorCode.VALIDATION_ERROR, "请填写模型名称");
+        }
+        String apiKey = trimToEmpty(request.apiKey());
+        if (!apiKey.isEmpty()) {
+            existing.setApiKeyCipher(encrypt(apiKey));
+            existing.setApiKeyLast4(last4(apiKey));
+        }
+        existing.setName(name);
+        existing.setProvider(provider);
+        existing.setBaseUrl(baseUrl);
+        existing.setModel(model);
+        existing.setTemperatureMilli(validateTemperature(request.temperatureMilli()));
+        existing.setMaxOutputTokens(validateMaxTokens(request.maxOutputTokens()));
+        existing.setUpdatedAt(System.currentTimeMillis());
+        providerMapper.update(existing);
+        return getConfig(userId);
+    }
+
+    public AiConfigResponse deleteProvider(String userId, String providerId) {
+        if (isBlank(userId)) {
+            throw new ApiException(ErrorCode.UNAUTHENTICATED, "未登录");
+        }
+        UserAiProvider existing = providerMapper.findByIdAndUserId(providerId, userId);
+        if (existing == null) {
+            throw new ApiException(ErrorCode.NOT_FOUND, "服务商不存在");
+        }
+        providerMapper.deleteByIdAndUserId(providerId, userId);
+        return getConfig(userId);
+    }
+
+    private String last4(String apiKey) {
+        return apiKey.length() <= 4 ? apiKey : apiKey.substring(apiKey.length() - 4);
     }
 
     public AiConfigResponse saveConfig(String userId, AiConfigRequest request) {
@@ -130,36 +251,56 @@ public class UserAiConfigService {
             }
             row.setModel(model.isEmpty() ? null : model);
         } else {
-            String provider = normalizeProvider(request.provider());
-            String baseUrl = normalizeBaseUrl(provider, request.baseUrl());
-            String model = trimToEmpty(request.model());
-            if (model.isEmpty()) {
-                throw new ApiException(ErrorCode.VALIDATION_ERROR, "请填写模型名称");
-            }
-            if (model.length() > 128) {
-                throw new ApiException(ErrorCode.VALIDATION_ERROR, "模型名称过长");
-            }
-
-            String apiKey = trimToEmpty(request.apiKey());
-            String cipher;
-            String last4;
-            if (!apiKey.isEmpty()) {
-                cipher = encrypt(apiKey);
-                last4 = apiKey.length() <= 4 ? apiKey : apiKey.substring(apiKey.length() - 4);
-            } else if (existing != null && !isBlank(existing.getApiKeyCipher())) {
-                cipher = existing.getApiKeyCipher();
-                last4 = existing.getApiKeyLast4();
+            UserAiProvider saved = isBlank(request.providerId()) ? null
+                    : providerMapper.findByIdAndUserId(request.providerId(), userId);
+            if (saved != null && isBlank(request.apiKey())
+                    && isBlank(request.baseUrl()) && isBlank(request.model())) {
+                //引用了已保存的服务商：直接用它的配置（密钥不外传，前端只带 providerId）
+                row.setProviderId(saved.getId());
+                row.setProvider(saved.getProvider());
+                row.setBaseUrl(saved.getBaseUrl());
+                row.setModel(saved.getModel());
+                row.setApiKeyCipher(saved.getApiKeyCipher());
+                row.setApiKeyLast4(saved.getApiKeyLast4());
+                row.setTemperatureMilli(saved.getTemperatureMilli());
+                row.setMaxOutputTokens(saved.getMaxOutputTokens());
+                row.setProviderId(saved.getId());
             } else {
-                throw new ApiException(ErrorCode.VALIDATION_ERROR, "请填写 API Key");
-            }
+                String provider = normalizeProvider(request.provider());
+                String baseUrl = normalizeBaseUrl(provider, request.baseUrl());
+                String model = trimToEmpty(request.model());
+                if (model.isEmpty()) {
+                    throw new ApiException(ErrorCode.VALIDATION_ERROR, "请填写模型名称");
+                }
+                if (model.length() > 128) {
+                    throw new ApiException(ErrorCode.VALIDATION_ERROR, "模型名称过长");
+                }
 
-            row.setProvider(provider);
-            row.setBaseUrl(baseUrl);
-            row.setModel(model);
-            row.setApiKeyCipher(cipher);
-            row.setApiKeyLast4(last4);
-            row.setTemperatureMilli(validateTemperature(request.temperatureMilli()));
-            row.setMaxOutputTokens(validateMaxTokens(request.maxOutputTokens()));
+                String apiKey = trimToEmpty(request.apiKey());
+                String cipher;
+                String last4;
+                if (!apiKey.isEmpty()) {
+                    cipher = encrypt(apiKey);
+                    last4 = last4(apiKey);
+                } else if (saved != null && !isBlank(saved.getApiKeyCipher())) {
+                    cipher = saved.getApiKeyCipher();
+                    last4 = saved.getApiKeyLast4();
+                } else if (existing != null && !isBlank(existing.getApiKeyCipher())) {
+                    cipher = existing.getApiKeyCipher();
+                    last4 = existing.getApiKeyLast4();
+                } else {
+                    throw new ApiException(ErrorCode.VALIDATION_ERROR, "请填写 API Key");
+                }
+
+                row.setProvider(provider);
+                row.setBaseUrl(baseUrl);
+                row.setModel(model);
+                row.setApiKeyCipher(cipher);
+                row.setApiKeyLast4(last4);
+                row.setTemperatureMilli(validateTemperature(request.temperatureMilli()));
+                row.setMaxOutputTokens(validateMaxTokens(request.maxOutputTokens()));
+                row.setProviderId(saved != null ? saved.getId() : null);
+            }
         }
 
         mapper.upsert(row);

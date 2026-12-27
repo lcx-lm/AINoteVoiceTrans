@@ -379,6 +379,7 @@
             android:visibility="gone">
 
             <LinearLayout
+                android:id="@+id/rowOrigTabs"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="16dp"
@@ -438,6 +439,28 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:orientation="vertical">
+
+                        <!-- 文档原文卡片：文档笔记直接展示正文时套一层圆角卡片（与 AI 总结正文卡片一致） -->
+                        <LinearLayout
+                            android:id="@+id/cardDocText"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:background="@drawable/bg_card"
+                            android:orientation="vertical"
+                            android:paddingStart="18dp"
+                            android:paddingTop="16dp"
+                            android:paddingEnd="18dp"
+                            android:paddingBottom="16dp"
+                            android:visibility="gone">
+
+                            <TextView
+                                android:id="@+id/tvDocText"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:lineSpacingExtra="5dp"
+                                android:textColor="@color/text_primary"
+                                android:textSize="15sp" />
+                        </LinearLayout>
 
                         <LinearLayout
                             android:id="@+id/llTranscriptSegments"

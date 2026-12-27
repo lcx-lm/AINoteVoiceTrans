@@ -10,7 +10,11 @@ public record AuthResponse(
 
     public record UserSummary(
             String id,
-            String username
+            String username,
+            String studentId,
+            String college,
+            String realName,
+            String phone
     ) {
     }
 }

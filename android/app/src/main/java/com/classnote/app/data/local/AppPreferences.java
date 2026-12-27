@@ -23,6 +23,11 @@ public class AppPreferences {
     private static final String KEY_REFRESH_TOKEN = "refresh_token";
     private static final String KEY_USER_ID = "user_id";
     private static final String KEY_USERNAME = "username";
+    private static final String KEY_STUDENT_ID = "student_id";
+    private static final String KEY_COLLEGE = "college";
+    private static final String KEY_REAL_NAME = "real_name";
+    private static final String KEY_PHONE = "phone";
+    private static final String KEY_GENDER = "gender";
     private static final String KEY_DARK_MODE = "dark_mode";
     private static final String KEY_THEME_MODE = "theme_mode";
 
@@ -80,6 +85,16 @@ public class AppPreferences {
         if (authData.getUser() != null) {
             editor.putString(KEY_USER_ID, authData.getUser().getId());
             editor.putString(KEY_USERNAME, authData.getUser().getUsername());
+            editor.putString(KEY_STUDENT_ID, authData.getUser().getStudentId() == null
+                    ? "" : authData.getUser().getStudentId());
+            editor.putString(KEY_COLLEGE, authData.getUser().getCollege() == null
+                    ? "" : authData.getUser().getCollege());
+            editor.putString(KEY_REAL_NAME, authData.getUser().getRealName() == null
+                    ? "" : authData.getUser().getRealName());
+            editor.putString(KEY_PHONE, authData.getUser().getPhone() == null
+                    ? "" : authData.getUser().getPhone());
+            editor.putString(KEY_GENDER, authData.getUser().getGender() == null
+                    ? "" : authData.getUser().getGender());
         }
         editor.apply();
     }
@@ -97,7 +112,8 @@ public class AppPreferences {
         if (!preferences.contains(KEY_THEME_MODE) && preferences.contains(KEY_DARK_MODE)) {
             return preferences.getBoolean(KEY_DARK_MODE, false) ? THEME_DARK : THEME_LIGHT;
         }
-        return preferences.getInt(KEY_THEME_MODE, THEME_FOLLOW_SYSTEM);
+        //默认是浅色模式（之前默认跟随系统，避免系统为深色时开箱即黑）
+        return preferences.getInt(KEY_THEME_MODE, THEME_LIGHT);
     }
 
     public void setThemeMode(int mode) {
@@ -114,6 +130,44 @@ public class AppPreferences {
 
     public String getUserId() {
         return preferences.getString(KEY_USER_ID, "");
+    }
+
+    public String getStudentId() {
+        String value = preferences.getString(KEY_STUDENT_ID, "");
+        return value == null ? "" : value;
+    }
+
+    public String getCollege() {
+        String value = preferences.getString(KEY_COLLEGE, "");
+        return value == null ? "" : value;
+    }
+
+    public String getRealName() {
+        String value = preferences.getString(KEY_REAL_NAME, "");
+        return value == null ? "" : value;
+    }
+
+    public String getPhone() {
+        String value = preferences.getString(KEY_PHONE, "");
+        return value == null ? "" : value;
+    }
+
+    public String getGender() {
+        String value = preferences.getString(KEY_GENDER, "");
+        return value == null ? "" : value;
+    }
+
+    /** 资料修改后同步本地缓存。 */
+    public void updateProfile(String username, String realName, String studentId, String college,
+                              String phone, String gender) {
+        preferences.edit()
+                .putString(KEY_USERNAME, username == null ? "" : username)
+                .putString(KEY_REAL_NAME, realName == null ? "" : realName)
+                .putString(KEY_STUDENT_ID, studentId == null ? "" : studentId)
+                .putString(KEY_COLLEGE, college == null ? "" : college)
+                .putString(KEY_PHONE, phone == null ? "" : phone)
+                .putString(KEY_GENDER, gender == null ? "" : gender)
+                .apply();
     }
 
     public String getUsername() {

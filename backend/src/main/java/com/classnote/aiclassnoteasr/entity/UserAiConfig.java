@@ -9,6 +9,8 @@ public class UserAiConfig {
     private String model;
     private String apiKeyCipher;
     private String apiKeyLast4;
+    /** 当前选中的自定义服务商 id（user_ai_provider.id），可空。 */
+    private String providerId;
     private Integer temperatureMilli;
     private Integer maxOutputTokens;
     private Long createdAt;
@@ -34,6 +36,9 @@ public class UserAiConfig {
 
     public String getApiKeyLast4() { return apiKeyLast4; }
     public void setApiKeyLast4(String apiKeyLast4) { this.apiKeyLast4 = apiKeyLast4; }
+
+    public String getProviderId() { return providerId; }
+    public void setProviderId(String providerId) { this.providerId = providerId; }
 
     public Integer getTemperatureMilli() { return temperatureMilli; }
     public void setTemperatureMilli(Integer temperatureMilli) { this.temperatureMilli = temperatureMilli; }

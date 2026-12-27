@@ -73,6 +73,11 @@
             android:windowSoftInputMode="adjustResize" />
 
         <activity
+            android:name=".ui.settings.ProfileActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
             android:name=".ui.manual.ManualTextActivity"
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />

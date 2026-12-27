@@ -5,6 +5,11 @@ import com.classnote.aiclassnoteasr.entity.User;
 public record UserProfileResponse(
         String id,
         String username,
+        String realName,
+        String studentId,
+        String college,
+        String phone,
+        String gender,
         int dailyJobLimit,
         int dailyGenerateLimit,
         long dailyTokenLimit,
@@ -15,6 +20,11 @@ public record UserProfileResponse(
         return new UserProfileResponse(
                 user.getId(),
                 user.getUsername(),
+                user.getRealName(),
+                user.getStudentId(),
+                user.getCollege(),
+                user.getPhone(),
+                user.getGender(),
                 user.getDailyJobLimit(),
                 user.getDailyGenerateLimit(),
                 user.getDailyTokenLimit(),

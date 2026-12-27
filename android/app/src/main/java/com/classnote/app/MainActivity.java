@@ -387,6 +387,11 @@ public class MainActivity extends AppCompatActivity {
                 noteAdapter.setShowTypeIcon(showTypeIcon);
                 recyclerView.setAdapter(noteAdapter);
                 noteAdapter.submit(filtered);
+                //步骤1：收藏 tab 的空态提示与全部笔记不同
+                if (layoutEmpty instanceof TextView) {
+                    ((TextView) layoutEmpty).setText(favoritesOnly
+                            ? R.string.home_empty_favorites : R.string.home_empty_notes);
+                }
                 layoutEmpty.setVisibility(filtered.isEmpty() ? View.VISIBLE : View.GONE);
                 updateSelectionBar();
                 scheduleNotesPollIfNeeded(filtered);
@@ -435,6 +440,9 @@ public class MainActivity extends AppCompatActivity {
                 }
                 recyclerView.setAdapter(collectionAdapter);
                 collectionAdapter.submit(collections);
+                if (layoutEmpty instanceof TextView) {
+                    ((TextView) layoutEmpty).setText(R.string.home_empty_notes);
+                }
                 layoutEmpty.setVisibility(collections.isEmpty() ? View.VISIBLE : View.GONE);
             });
         });

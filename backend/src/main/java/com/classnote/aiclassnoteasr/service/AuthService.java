@@ -3,6 +3,7 @@ package com.classnote.aiclassnoteasr.service;
 import com.classnote.aiclassnoteasr.common.ApiException;
 import com.classnote.aiclassnoteasr.common.ErrorCode;
 import com.classnote.aiclassnoteasr.dto.AuthResponse;
+import com.classnote.aiclassnoteasr.dto.ForgotPasswordRequest;
 import com.classnote.aiclassnoteasr.dto.LoginRequest;
 import com.classnote.aiclassnoteasr.dto.RegisterRequest;
 import com.classnote.aiclassnoteasr.entity.RefreshToken;
@@ -54,6 +55,10 @@ public class AuthService {
         User user = new User();
         user.setId(UUID.randomUUID().toString());
         user.setUsername(username);
+        user.setRealName(blankToNull(request.realName()));
+        user.setPhone(blankToNull(request.phone()));
+        user.setStudentId(blankToNull(request.studentId()));
+        user.setCollege(blankToNull(request.college()));
         user.setPasswordHash(passwordEncoder.encode(request.password()));
         user.setDisabled(false);
         user.setDailyJobLimit(50);
@@ -72,8 +77,16 @@ public class AuthService {
 
     @Transactional
     public AuthResponse login(LoginRequest request) {
-        String username = request.username().trim();
-        User user = userMapper.findByUsername(username);
+        // 登录以「学号 + 密码」为主；兼容老客户端用用户名登录
+        String studentId = trimToEmpty(request.studentId());
+        String username = trimToEmpty(request.username());
+        User user = null;
+        if (!studentId.isEmpty()) {
+            user = userMapper.findByStudentId(studentId);
+        }
+        if (user == null && !username.isEmpty()) {
+            user = userMapper.findByUsername(username);
+        }
 
         if (user == null || !passwordEncoder.matches(request.password(), user.getPasswordHash())) {
             throw new ApiException(ErrorCode.INVALID_CREDENTIALS);
@@ -83,6 +96,73 @@ public class AuthService {
         }
 
         return issueTokens(user);
+    }
+
+    /** 忘记密码第一步：真实姓名 + 学号 + 手机号核对身份，通过返回一次性 resetToken。 */
+    public String verifyPasswordReset(ForgotPasswordRequest request) {
+        String studentId = trimToEmpty(request.account());
+        String realName = trimToEmpty(request.college());
+        if (studentId.isEmpty()) {
+            throw new ApiException(ErrorCode.VALIDATION_ERROR, "请输入学号");
+        }
+        if (realName.isEmpty()) {
+            throw new ApiException(ErrorCode.VALIDATION_ERROR, "请输入真实姓名");
+        }
+        String phone = trimToEmpty(request.phone());
+        if (phone.isEmpty()) {
+            throw new ApiException(ErrorCode.VALIDATION_ERROR, "请输入手机号");
+        }
+        User user = userMapper.findByStudentIdAndProfile(studentId, realName, phone);
+        if (user == null) {
+            throw new ApiException(ErrorCode.VALIDATION_ERROR, "姓名、学号或手机号不匹配，请核对后重试");
+        }
+        String token = generateOpaqueToken();
+        resetTokens.put(token, new ResetToken(user.getId(), System.currentTimeMillis() + RESET_TOKEN_TTL_MS));
+        return token;
+    }
+
+    /** 忘记密码第二步：凭 resetToken 设置新密码，两次输入必须一致。 */
+    public void resetPassword(String resetToken, String newPassword, String confirmPassword) {
+        if (resetToken == null || resetToken.isEmpty()) {
+            throw new ApiException(ErrorCode.VALIDATION_ERROR, "请先完成身份核对");
+        }
+        ResetToken entry = resetTokens.get(resetToken);
+        if (entry == null || entry.expiresAt < System.currentTimeMillis()) {
+            resetTokens.remove(resetToken);
+            throw new ApiException(ErrorCode.VALIDATION_ERROR, "身份核对已过期，请重新提交");
+        }
+        String pwd = newPassword == null ? "" : newPassword;
+        if (pwd.isEmpty()) {
+            throw new ApiException(ErrorCode.VALIDATION_ERROR, "请输入新密码");
+        }
+        if (pwd.length() < 6 || pwd.length() > 64) {
+            throw new ApiException(ErrorCode.VALIDATION_ERROR, "密码长度必须为 6-64 位");
+        }
+        if (!pwd.equals(confirmPassword == null ? "" : confirmPassword)) {
+            throw new ApiException(ErrorCode.VALIDATION_ERROR, "前后输入的密码不一致");
+        }
+        userMapper.updatePasswordHash(entry.userId, passwordEncoder.encode(pwd));
+        refreshTokenMapper.revokeAllActiveByUserId(entry.userId, System.currentTimeMillis());
+        resetTokens.remove(resetToken);
+    }
+
+    private static final long RESET_TOKEN_TTL_MS = 10 * 60 * 1000L;
+    private final java.util.Map<String, ResetToken> resetTokens =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    private record ResetToken(String userId, long expiresAt) {
+    }
+
+    private static String trimToEmpty(String value) {
+        return value == null ? "" : value.trim();
+    }
+
+    private String blankToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 
     /**
@@ -158,7 +238,9 @@ public class AuthService {
                 refresh.rawValue(),
                 "Bearer",
                 jwtService.getAccessExpireSeconds(),
-                new AuthResponse.UserSummary(user.getId(), user.getUsername())
+                new AuthResponse.UserSummary(user.getId(), user.getUsername(),
+                        user.getStudentId(), user.getCollege(),
+                        user.getRealName(), user.getPhone())
         );
     }
 

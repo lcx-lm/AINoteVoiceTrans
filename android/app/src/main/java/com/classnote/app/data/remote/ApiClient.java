@@ -10,6 +10,7 @@ import com.classnote.app.model.AuthData;
 import com.classnote.app.model.CreateJobRequest;
 import com.classnote.app.model.JobData;
 import com.classnote.app.model.JobResultData;
+import com.classnote.app.model.User;
 import com.classnote.app.util.AppExecutors;
 import com.google.gson.Gson;
 import com.google.gson.JsonElement;
@@ -61,17 +62,111 @@ public final class ApiClient {
     }
 
     public void login(String username, String password, ApiCallback<AuthData> callback) {
+        login(username, password, null, null, callback);
+    }
+
+    /** 登录：学号 + 密码（兼容传 username）。 */
+    public void login(String username, String password, String studentId, String college,
+                      ApiCallback<AuthData> callback) {
         JsonObject body = new JsonObject();
-        body.addProperty("username", username);
+        if (username != null && !username.isEmpty()) {
+            body.addProperty("username", username);
+        }
+        if (studentId != null && !studentId.isEmpty()) {
+            body.addProperty("studentId", studentId);
+        }
+        body.addProperty("password", password);
+        postJson("/api/v1/auth/login", body, AuthData.class, false, callback);
+    }
+
+    /** 学号 + 密码登录（登录页使用）。 */
+    public void loginByStudentId(String studentId, String password, ApiCallback<AuthData> callback) {
+        JsonObject body = new JsonObject();
+        body.addProperty("studentId", studentId);
         body.addProperty("password", password);
         postJson("/api/v1/auth/login", body, AuthData.class, false, callback);
     }
 
     public void register(String username, String password, ApiCallback<AuthData> callback) {
+        register(username, password, null, null, callback);
+    }
+
+    public void register(String username, String password, String studentId, String college,
+                         ApiCallback<AuthData> callback) {
         JsonObject body = new JsonObject();
         body.addProperty("username", username);
         body.addProperty("password", password);
+        if (studentId != null && !studentId.isEmpty()) {
+            body.addProperty("studentId", studentId);
+        }
+        if (college != null && !college.isEmpty()) {
+            body.addProperty("college", college);
+        }
         postJson("/api/v1/auth/register", body, AuthData.class, false, callback);
+    }
+
+    /** 注册：真实姓名 / 用户名 / 学号 / 学院 / 手机号 / 密码。 */
+    public void register(String realName, String username, String studentId, String college,
+                         String phone, String password, ApiCallback<AuthData> callback) {
+        JsonObject body = new JsonObject();
+        body.addProperty("realName", realName);
+        body.addProperty("username", username);
+        body.addProperty("studentId", studentId);
+        body.addProperty("college", college);
+        body.addProperty("phone", phone);
+        body.addProperty("password", password);
+        postJson("/api/v1/auth/register", body, AuthData.class, false, callback);
+    }
+
+    /** 忘记密码第一步：真实姓名 + 学号 + 手机号核对，回调 resetToken。 */
+    public void verifyPasswordReset(String realName, String studentId, String phone,
+                                    ApiCallback<String> callback) {
+        JsonObject body = new JsonObject();
+        body.addProperty("account", studentId);
+        body.addProperty("college", realName);
+        body.addProperty("phone", phone);
+        postJson("/api/v1/auth/forgot-password/verify", body, JsonObject.class, false,
+                new ApiCallback<JsonObject>() {
+                    @Override
+                    public void onSuccess(JsonObject data) {
+                        String token = data == null ? null : data.get("resetToken").getAsString();
+                        callback.onSuccess(token);
+                    }
+
+                    @Override
+                    public void onError(ApiException error) {
+                        callback.onError(error);
+                    }
+                });
+    }
+
+    /** 忘记密码第二步：resetToken + 新密码 + 确认密码。 */
+    public void resetPassword(String resetToken, String newPassword, String confirmPassword,
+                              ApiCallback<JsonObject> callback) {
+        JsonObject body = new JsonObject();
+        body.addProperty("resetToken", resetToken);
+        body.addProperty("newPassword", newPassword);
+        body.addProperty("confirmPassword", confirmPassword);
+        postJson("/api/v1/auth/forgot-password/reset", body, JsonObject.class, false, callback);
+    }
+
+    /** 获取当前用户资料。 */
+    public void getProfile(ApiCallback<User> callback) {
+        request("GET", "/api/v1/users/me", null, User.class, true, callback);
+    }
+
+    /** 修改资料：昵称(用户名)/真实姓名/学号/学院/手机号/性别。 */
+    public void updateProfile(String username, String realName, String studentId, String college,
+                              String phone, String gender, ApiCallback<User> callback) {
+        com.google.gson.JsonObject body = new com.google.gson.JsonObject();
+        body.addProperty("username", username);
+        body.addProperty("realName", realName);
+        body.addProperty("studentId", studentId);
+        body.addProperty("college", college);
+        body.addProperty("phone", phone);
+        body.addProperty("gender", gender);
+        RequestBody requestBody = RequestBody.create(gson.toJson(body), JSON);
+        request("PUT", "/api/v1/users/me/profile", requestBody, User.class, true, callback);
     }
 
     public void sendSmsCode(String phone,
@@ -257,10 +352,85 @@ public final class ApiClient {
     public void saveAiConfig(String mode, String provider, String baseUrl, String model,
                              String apiKey, Integer temperatureMilli, Integer maxOutputTokens,
                              ApiCallback<com.classnote.app.model.AiConfigData> callback) {
+        saveAiConfig(mode, provider, baseUrl, model, apiKey, temperatureMilli, maxOutputTokens,
+                null, callback);
+    }
+
+    public void saveAiConfig(String mode, String provider, String baseUrl, String model,
+                             String apiKey, Integer temperatureMilli, Integer maxOutputTokens,
+                             String providerId,
+                             ApiCallback<com.classnote.app.model.AiConfigData> callback) {
         JsonObject body = buildAiConfigBody(mode, provider, baseUrl, model, apiKey,
                 temperatureMilli, maxOutputTokens);
+        if (providerId != null && !providerId.isEmpty()) {
+            body.addProperty("providerId", providerId);
+        }
         RequestBody requestBody = RequestBody.create(gson.toJson(body), JSON);
         request("PUT", "/api/v1/users/me/ai-config", requestBody,
+                com.classnote.app.model.AiConfigData.class, true, callback);
+    }
+
+    // ---------------- 自定义服务商管理 ----------------
+
+    public void createAiProvider(String name, String provider, String baseUrl, String model,
+                                 String apiKey, Integer temperatureMilli, Integer maxOutputTokens,
+                                 ApiCallback<com.classnote.app.model.AiConfigData> callback) {
+        JsonObject body = new JsonObject();
+        body.addProperty("name", name == null ? "" : name);
+        if (provider != null) {
+            body.addProperty("provider", provider);
+        }
+        if (baseUrl != null) {
+            body.addProperty("baseUrl", baseUrl);
+        }
+        if (model != null) {
+            body.addProperty("model", model);
+        }
+        if (apiKey != null) {
+            body.addProperty("apiKey", apiKey);
+        }
+        if (temperatureMilli != null) {
+            body.addProperty("temperatureMilli", temperatureMilli);
+        }
+        if (maxOutputTokens != null) {
+            body.addProperty("maxOutputTokens", maxOutputTokens);
+        }
+        postJson("/api/v1/users/me/ai-config/providers", body,
+                com.classnote.app.model.AiConfigData.class, true, callback);
+    }
+
+    public void updateAiProvider(String providerId, String name, String provider, String baseUrl,
+                                 String model, String apiKey, Integer temperatureMilli,
+                                 Integer maxOutputTokens,
+                                 ApiCallback<com.classnote.app.model.AiConfigData> callback) {
+        JsonObject body = new JsonObject();
+        body.addProperty("name", name == null ? "" : name);
+        if (provider != null) {
+            body.addProperty("provider", provider);
+        }
+        if (baseUrl != null) {
+            body.addProperty("baseUrl", baseUrl);
+        }
+        if (model != null) {
+            body.addProperty("model", model);
+        }
+        if (apiKey != null && !apiKey.isEmpty()) {
+            body.addProperty("apiKey", apiKey);
+        }
+        if (temperatureMilli != null) {
+            body.addProperty("temperatureMilli", temperatureMilli);
+        }
+        if (maxOutputTokens != null) {
+            body.addProperty("maxOutputTokens", maxOutputTokens);
+        }
+        RequestBody requestBody = RequestBody.create(gson.toJson(body), JSON);
+        request("PUT", "/api/v1/users/me/ai-config/providers/" + providerId, requestBody,
+                com.classnote.app.model.AiConfigData.class, true, callback);
+    }
+
+    public void deleteAiProvider(String providerId,
+                                 ApiCallback<com.classnote.app.model.AiConfigData> callback) {
+        request("DELETE", "/api/v1/users/me/ai-config/providers/" + providerId, null,
                 com.classnote.app.model.AiConfigData.class, true, callback);
     }
 

@@ -102,6 +102,8 @@ public class NoteActivity extends AppCompatActivity {
     private ScrollView scrollTranscript;
     private TextView tabOrigTime;
     private TextView tabOrigProcess;
+    /** 原文里的「按时间 / 按过程」子 Tab 行容器：文档笔记不需要它，隐藏掉直接显示原文。 */
+    private View rowOrigTabs;
     private LinearLayout panelOrigTime;
     private LinearLayout panelOrigProcess;
     private LinearLayout llProcessList;
@@ -118,6 +120,9 @@ public class NoteActivity extends AppCompatActivity {
     private LinearLayout layoutKeywords;
     private TextView tvTranscript;
     private LinearLayout llTranscriptSegments;
+    /** 文档原文圆角卡片（文档笔记在「原文」页用卡片框住正文）。 */
+    private LinearLayout cardDocText;
+    private TextView tvDocText;
     private LinearLayout layoutAngleBar;
     private TextView tvAngleBadge;
     private TextView tvHighlights;
@@ -208,6 +213,7 @@ public class NoteActivity extends AppCompatActivity {
         scrollTranscript = findViewById(R.id.scrollTranscript);
         tabOrigTime = findViewById(R.id.tabOrigTime);
         tabOrigProcess = findViewById(R.id.tabOrigProcess);
+        rowOrigTabs = findViewById(R.id.rowOrigTabs);
         panelOrigTime = findViewById(R.id.panelOrigTime);
         panelOrigProcess = findViewById(R.id.panelOrigProcess);
         llProcessList = findViewById(R.id.llProcessList);
@@ -218,6 +224,8 @@ public class NoteActivity extends AppCompatActivity {
         scrollKeywords = findViewById(R.id.scrollNoteKeywords);
         layoutKeywords = findViewById(R.id.layoutNoteKeywords);
         tvTranscript = findViewById(R.id.tvNoteTranscript);
+        cardDocText = findViewById(R.id.cardDocText);
+        tvDocText = findViewById(R.id.tvDocText);
         llTranscriptSegments = findViewById(R.id.llTranscriptSegments);
         layoutAngleBar = findViewById(R.id.layoutAngleBar);
         tvAngleBadge = findViewById(R.id.tvAngleBadge);
@@ -311,6 +319,12 @@ public class NoteActivity extends AppCompatActivity {
         boolean processing = lecture != null && lecture.isProcessing();
         scrollSummary.setVisibility(!processing && tab == TAB_SUMMARY ? View.VISIBLE : View.GONE);
         layoutTranscript.setVisibility(!processing && tab == TAB_TRANSCRIPT ? View.VISIBLE : View.GONE);
+        //文档正文卡片只在「原文」页显示，「AI 总结」页不重复展示原文
+        boolean isDoc = lecture != null && !TextUtils.isEmpty(lecture.getDocumentText());
+        if (layoutDocCard != null) {
+            layoutDocCard.setVisibility(isDoc && !processing && tab == TAB_TRANSCRIPT
+                    ? View.VISIBLE : View.GONE);
+        }
         if (tab == TAB_TRANSCRIPT) {
             selectOrigSubTab(origSubTab);
         }
@@ -352,7 +366,8 @@ public class NoteActivity extends AppCompatActivity {
         }
         tvTranscript.setText(placeholder(transcript, R.string.ui_note_empty_transcript));
         boolean isDoc = !TextUtils.isEmpty(lecture.getDocumentText());
-        layoutDocCard.setVisibility(isDoc ? View.VISIBLE : View.GONE);
+        //文档正文只在「原文」页展示；「AI 总结」页只保留总结场景 / 关键词 / 总结正文
+        layoutDocCard.setVisibility(isDoc && currentTab == TAB_TRANSCRIPT ? View.VISIBLE : View.GONE);
         if (isDoc) {
             tvNoteDocument.setText(lecture.getDocumentText().trim());
             boolean hasSummary = !TextUtils.isEmpty(lecture.getSummary())
@@ -382,7 +397,41 @@ public class NoteActivity extends AppCompatActivity {
                 SummaryFormat.ensureTitleFromJson(summary.trim(), lecture.getResultJson())));
     }
 
+    private boolean isDocumentNote() {
+        return lecture != null && !TextUtils.isEmpty(lecture.getDocumentText())
+                && !lecture.getDocumentText().trim().isEmpty();
+    }
+
     private void selectOrigSubTab(int tab) {
+        //步骤1：文档笔记的原文不需要「按时间 / 按过程」分段，直接显示完整原文
+        if (isDocumentNote()) {
+            if (rowOrigTabs != null) {
+                rowOrigTabs.setVisibility(View.GONE);
+            }
+            if (panelOrigTime != null) {
+                panelOrigTime.setVisibility(View.VISIBLE);
+            }
+            if (panelOrigProcess != null) {
+                panelOrigProcess.setVisibility(View.GONE);
+            }
+            if (llTranscriptSegments != null) {
+                llTranscriptSegments.setVisibility(View.GONE);
+            }
+            if (tvTranscript != null) {
+                tvTranscript.setVisibility(View.GONE);
+            }
+            //文档原文用圆角卡片框住，和 AI 总结正文卡片保持一致
+            if (cardDocText != null) {
+                cardDocText.setVisibility(View.VISIBLE);
+            }
+            if (tvDocText != null) {
+                tvDocText.setText(lecture.getDocumentText().trim());
+            }
+            return;
+        }
+        if (rowOrigTabs != null) {
+            rowOrigTabs.setVisibility(View.VISIBLE);
+        }
         origSubTab = tab == 1 ? 1 : 0;
         if (panelOrigTime != null) {
             panelOrigTime.setVisibility(origSubTab == 0 ? View.VISIBLE : View.GONE);
@@ -412,6 +461,21 @@ public class NoteActivity extends AppCompatActivity {
             return;
         }
         transcriptSegments.clear();
+        //步骤1：文档笔记直接把完整原文显示出来，不做时间/过程分段
+        if (isDocumentNote()) {
+            llTranscriptSegments.setVisibility(View.GONE);
+            tvTranscript.setVisibility(View.GONE);
+            if (cardDocText != null) {
+                cardDocText.setVisibility(View.VISIBLE);
+            }
+            if (tvDocText != null) {
+                tvDocText.setText(lecture.getDocumentText().trim());
+            }
+            return;
+        }
+        if (cardDocText != null) {
+            cardDocText.setVisibility(View.GONE);
+        }
         List<TranscriptSegments.Segment> parsed = TranscriptSegments.parse(lecture);
         if (parsed != null) {
             transcriptSegments.addAll(parsed);

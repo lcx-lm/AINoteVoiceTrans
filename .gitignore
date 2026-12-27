@@ -1,0 +1,33 @@
+# 本地环境与工具产物，不入库
+.idea/
+.gradle/
+.gradle-cache/
+local.properties
+*.iml
+
+# 构建输出
+build/
+app/build/
+.gradle-cache/
+captures/
+*.apk
+*.aab
+
+# 密钥与配置文件
+.env
+.env.*
+backend/.env
+backend/config/application-local.properties
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+*.log
+
+# 本地工具/技能缓存
+.claude/

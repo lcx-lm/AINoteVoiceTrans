@@ -8,7 +8,8 @@ import android.database.sqlite.SQLiteOpenHelper;
 public class ClassNoteDbHelper extends SQLiteOpenHelper {
 
     private static final String DB_NAME = "classnote_local.db";
-    private static final int DB_VERSION = 8;
+    /** 备份校验需要比较版本号。 */
+    public static final int DB_VERSION = 8;
 
     private static volatile ClassNoteDbHelper instance;
 

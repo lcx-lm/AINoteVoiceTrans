@@ -11,6 +11,7 @@ import com.classnote.app.data.remote.ApiClient;
 import com.classnote.app.data.remote.ApiException;
 import com.classnote.app.data.remote.JobPoller;
 import com.classnote.app.data.remote.LectureUploadManager;
+import com.classnote.app.model.CreateJobRequest;
 import com.classnote.app.model.JobData;
 import com.classnote.app.model.JobResultData;
 import com.classnote.app.recorder.AudioChunkRecorder;
@@ -75,6 +76,8 @@ public final class ImportHelper {
                     if (callback != null) {
                         callback.onSuccess("已导入文档：" + title + "（ID " + id + "）");
                     }
+                    //步骤1：导入完自动发起 AI 总结，生成摘要与关键词（旧版行为）
+                    startAutoDocumentSummary(app, id, text);
                 });
             } catch (Exception e) {
                 String message = e.getMessage() == null ? "未知错误" : e.getMessage();
@@ -288,5 +291,68 @@ public final class ImportHelper {
         }
         int dot = name.lastIndexOf('.');
         return dot > 0 ? name.substring(0, dot) : name;
+    }
+
+    /** 文档导入后自动提交 TEXT_SUMMARY 任务，完成后把摘要/关键词/重点回写到该笔记。 */
+    private static void startAutoDocumentSummary(Context app, long lectureId, String docText) {
+        if (docText == null || docText.trim().isEmpty()) {
+            return;
+        }
+        String random = UUID.randomUUID().toString().replace("-", "");
+        String uid = "doc_" + random.substring(0, 24);
+        CreateJobRequest request = CreateJobRequest.forText(
+                "docsum-" + random.substring(0, 24), uid, docText, "general");
+        AppExecutors.get().main(() -> ApiClient.getInstance(app).createJob(request,
+                new ApiCallback<JobData>() {
+                    @Override
+                    public void onSuccess(JobData data) {
+                        if (data == null || data.getId() == null) {
+                            return;
+                        }
+                        final String jobId = data.getId();
+                        JobPoller poller = new JobPoller(app);
+                        poller.start(jobId, new JobPoller.Listener() {
+                            @Override
+                            public void onJobUpdate(JobData job) {
+                                if (job == null) {
+                                    return;
+                                }
+                                if ("DONE".equals(job.getStatus()) && job.isResultAvailable()) {
+                                    poller.stop();
+                                    ApiClient.getInstance(app).getJobResult(jobId,
+                                            new ApiCallback<JobResultData>() {
+                                                @Override
+                                                public void onSuccess(JobResultData data) {
+                                                    if (data == null || data.getResult() == null) {
+                                                        return;
+                                                    }
+                                                    AppExecutors.get().io(() ->
+                                                            LectureRepository.get(app)
+                                                                    .applyJobResultToLecture(data, lectureId));
+                                                }
+
+                                                @Override
+                                                public void onError(ApiException error) {
+                                                }
+                                            });
+                                } else if ("FAILED".equals(job.getStatus())
+                                        || "CANCELED".equals(job.getStatus())) {
+                                    poller.stop();
+                                }
+                            }
+
+                            @Override
+                            public void onPollError(String message, boolean finalFailure) {
+                                if (finalFailure) {
+                                    poller.stop();
+                                }
+                            }
+                        });
+                    }
+
+                    @Override
+                    public void onError(ApiException error) {
+                    }
+                }));
     }
 }

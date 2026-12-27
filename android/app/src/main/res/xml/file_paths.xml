@@ -3,4 +3,6 @@
     <external-files-path name="exports" path="exports/" />
     <external-files-path name="note_packages" path="note_packages/" />
     <external-files-path name="quick_photos" path="quick_photos/" />
+    <external-files-path name="backup" path="backup/" />
+    <files-path name="avatar" path="." />
 </paths>
